@@ -48,7 +48,7 @@ public class StockService {
             String userEmail) {
 
         User user =
-                getUser(userEmail);
+                getUserForUpdate(userEmail);
 
         String ticker =
                 normalizeTicker(
@@ -155,16 +155,17 @@ public class StockService {
     }
 
 
+    @Transactional
     public StockResponse updateStock(
             Long id,
             UpdateStockRequest request,
             String userEmail) {
 
         User user =
-                getUser(userEmail);
+                getUserForUpdate(userEmail);
 
         Stock stock =
-                findOwnedStock(
+                findOwnedStockForUpdate(
                         id,
                         user.getId()
                 );
@@ -248,15 +249,16 @@ public class StockService {
     }
 
 
+    @Transactional
     public void deleteStock(
             Long id,
             String userEmail) {
 
         User user =
-                getUser(userEmail);
+                getUserForUpdate(userEmail);
 
         Stock stock =
-                findOwnedStock(
+                findOwnedStockForUpdate(
                         id,
                         user.getId()
                 );
@@ -355,7 +357,7 @@ public class StockService {
 
         Stock stock =
                 stockRepository
-                        .findById(stockId)
+                        .findForUpdateById(stockId)
                         .orElseThrow(() ->
                                 new StockNotFoundException(
                                         "Stock not found with id: "
@@ -433,6 +435,41 @@ public class StockService {
                         new StockNotFoundException(
                                 "Stock not found: "
                                         + stockId
+                        )
+                );
+    }
+
+
+    private Stock findOwnedStockForUpdate(
+            Long stockId,
+            Long userId) {
+
+        return stockRepository
+                .findForUpdateByIdAndUser_Id(
+                        stockId,
+                        userId
+                )
+                .orElseThrow(() ->
+                        new StockNotFoundException(
+                                "Stock not found: " + stockId
+                        )
+                );
+    }
+
+
+    /*
+     * Take the user lock before any stock locks. This also serializes
+     * the first purchase of a ticker, when no stock row exists yet.
+     */
+    private User getUserForUpdate(String email) {
+
+        // Authentication supplies the user's stored email.
+        return userRepository
+                .findForUpdateByEmail(email)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.UNAUTHORIZED,
+                                "Authenticated user not found."
                         )
                 );
     }
