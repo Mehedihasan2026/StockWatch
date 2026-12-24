@@ -17,9 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+
 
 @Service
 public class StockService {
@@ -38,7 +42,7 @@ public class StockService {
         this.userRepository = userRepository;
     }
 
-
+    @Transactional
     public StockResponse createStock(
             CreateStockRequest request,
             String userEmail) {
@@ -50,19 +54,18 @@ public class StockService {
                 normalizeTicker(
                         request.ticker()
                 );
-
-        if (
+        Optional<Stock> existingStock =
                 stockRepository
-                        .existsByTickerIgnoreCaseAndUser_Id(
+                        .findByTickerIgnoreCaseAndUser_Id(
                                 ticker,
                                 user.getId()
-                        )
-        ) {
+                        );
 
-            throw new StockAlreadyExistsException(
-                    "You already monitor "
-                            + ticker
-                            + "."
+        if (existingStock.isPresent()) {
+
+            return mergeStock(
+                    existingStock.get(),
+                    request
             );
         }
 
@@ -479,6 +482,75 @@ public class StockService {
                 stock.getLastAlertPrice(),
                 stock.getCreatedAt(),
                 stock.getUpdatedAt()
+        );
+    }
+    private BigDecimal calculateWeightedAverage(
+            Integer existingShares,
+            BigDecimal existingBuyPrice,
+            Integer newShares,
+            BigDecimal newBuyPrice) {
+
+        BigDecimal existingCost =
+                existingBuyPrice.multiply(
+                        BigDecimal.valueOf(existingShares)
+                );
+
+        BigDecimal newCost =
+                newBuyPrice.multiply(
+                        BigDecimal.valueOf(newShares)
+                );
+
+        BigDecimal totalCost =
+                existingCost.add(newCost);
+
+        long totalShares =
+                (long) existingShares + newShares;
+
+        return totalCost.divide(
+                BigDecimal.valueOf(totalShares),
+                4,
+                RoundingMode.HALF_UP
+        );
+    }
+    private StockResponse mergeStock(
+            Stock existingStock,
+            CreateStockRequest request) {
+
+        if (existingStock.getCurrency() != request.currency()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Purchase currency must match existing stock currency."
+            );
+        }
+
+        long totalShares =
+                (long) existingStock.getShares() + request.shares();
+
+        if (totalShares > Integer.MAX_VALUE) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Total shares exceed the supported limit."
+            );
+        }
+
+        BigDecimal averagePrice =
+                calculateWeightedAverage(
+                        existingStock.getShares(),
+                        existingStock.getBuyPrice(),
+                        request.shares(),
+                        request.buyPrice()
+                );
+
+        existingStock.setShares((int) totalShares);
+
+        existingStock.setBuyPrice(averagePrice);
+
+        existingStock.setUpdatedAt(LocalDateTime.now());
+
+        return toResponse(
+                stockRepository.save(existingStock)
         );
     }
 }

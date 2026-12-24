@@ -42,4 +42,8 @@ public interface StockRepository
             @Param("stockId")
             Long stockId
     );
+    Optional<Stock> findByTickerIgnoreCaseAndUser_Id(
+            String ticker,
+            Long userId
+    );
 }
