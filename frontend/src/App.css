@@ -1,3 +1,8 @@
+/* Shared brand color chosen for contrast on both light and dark surfaces. */
+:root {
+    --stockwatch-brand-color: #2e974b;
+}
+
 * {
     box-sizing: border-box;
 }
@@ -47,6 +52,7 @@ button {
 .header h1 {
     margin: 0;
     font-size: 2.5rem;
+    color: var(--stockwatch-brand-color);
 }
 
 .header p {
@@ -546,7 +552,7 @@ button:disabled {
 
 .brand,
 .auth-brand {
-    color: #f0f6fc;
+    color: var(--stockwatch-brand-color);
 
     font-size: 1.4rem;
 
