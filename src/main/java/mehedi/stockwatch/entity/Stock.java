@@ -25,6 +25,9 @@ public class Stock {
     @Column(name = "buy_price", nullable = false, precision = 12, scale = 4)
     private BigDecimal buyPrice;
 
+    @Column(name = "total_cost", precision = 22, scale = 4)
+    private BigDecimal totalCost;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 3)
     private Currency currency;
@@ -92,6 +95,16 @@ public class Stock {
 
     public void setBuyPrice(BigDecimal buyPrice) {
         this.buyPrice = buyPrice;
+    }
+
+    public BigDecimal getTotalCost() {
+        return totalCost != null ? totalCost
+                : buyPrice != null && shares != null ? buyPrice.multiply(BigDecimal.valueOf(shares))
+                : null;
+    }
+
+    public void setTotalCost(BigDecimal totalCost) {
+        this.totalCost = totalCost;
     }
 
     public Currency getCurrency() {

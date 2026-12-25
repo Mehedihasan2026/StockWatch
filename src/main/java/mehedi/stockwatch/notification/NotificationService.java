@@ -10,4 +10,6 @@ public interface NotificationService {
             StockResponse stock,
             BigDecimal currentPrice
     );
+
+    void sendWatchlistAlert(WatchlistAlert alert);
 }

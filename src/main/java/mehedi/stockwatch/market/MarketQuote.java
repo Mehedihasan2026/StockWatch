@@ -7,6 +7,7 @@ public record MarketQuote(
         BigDecimal currentPrice,
         Instant lastUpdated,
         String marketStatus,
-        String exchangeTimezone
+        String exchangeTimezone,
+        String currency
 ) {
 }

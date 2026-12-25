@@ -1,6 +1,7 @@
 package mehedi.stockwatch.dto;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -25,6 +26,7 @@ public record CreateStockRequest(
 
         @NotNull(message = "Buy price is required")
         @DecimalMin(value = "0.0001", message = "Buy price must be greater than 0")
+        @Digits(integer = 8, fraction = 4)
         BigDecimal buyPrice,
 
         @NotNull(message = "Currency is required")
@@ -32,6 +34,7 @@ public record CreateStockRequest(
 
         @NotNull(message = "Target price is required")
         @DecimalMin(value = "0.0001", message = "Target price must be greater than 0")
+        @Digits(integer = 8, fraction = 4)
         BigDecimal targetPrice,
 
         @Size(max = 2000, message = "Notes must not exceed 2000 characters")

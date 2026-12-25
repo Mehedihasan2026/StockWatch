@@ -28,4 +28,9 @@ public class LoggingNotificationService
                 stock.targetPrice()
         );
     }
+    @Override
+    public void sendWatchlistAlert(WatchlistAlert alert) {
+        log.info("{} buy target reached: {}, target: {}",
+                alert.ticker(), alert.currentPrice(), alert.targetPrice());
+    }
 }

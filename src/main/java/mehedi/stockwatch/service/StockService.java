@@ -3,13 +3,17 @@ package mehedi.stockwatch.service;
 import mehedi.stockwatch.dto.CreateStockRequest;
 import mehedi.stockwatch.dto.CurrentPriceResponse;
 import mehedi.stockwatch.dto.StockResponse;
+import mehedi.stockwatch.dto.PurchaseResponse;
 import mehedi.stockwatch.dto.UpdateStockRequest;
 import mehedi.stockwatch.entity.Stock;
+import mehedi.stockwatch.entity.StockPurchase;
+import mehedi.stockwatch.entity.PurchaseEntryType;
 import mehedi.stockwatch.entity.User;
 import mehedi.stockwatch.exception.StockAlreadyExistsException;
 import mehedi.stockwatch.exception.StockNotFoundException;
 import mehedi.stockwatch.market.MarketDataService;
 import mehedi.stockwatch.repository.StockRepository;
+import mehedi.stockwatch.repository.StockPurchaseRepository;
 import mehedi.stockwatch.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -31,15 +35,18 @@ public class StockService {
     private final StockRepository stockRepository;
     private final MarketDataService marketDataService;
     private final UserRepository userRepository;
+    private final StockPurchaseRepository purchaseRepository;
 
     public StockService(
             StockRepository stockRepository,
             MarketDataService marketDataService,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            StockPurchaseRepository purchaseRepository) {
 
         this.stockRepository = stockRepository;
         this.marketDataService = marketDataService;
         this.userRepository = userRepository;
+        this.purchaseRepository = purchaseRepository;
     }
 
     @Transactional
@@ -86,6 +93,8 @@ public class StockService {
                 request.buyPrice()
         );
 
+        stock.setTotalCost(purchaseCost(request.shares(), request.buyPrice()));
+
         stock.setCurrency(
                 request.currency()
         );
@@ -116,9 +125,10 @@ public class StockService {
         stock.setCreatedAt(now);
         stock.setUpdatedAt(now);
 
-        return toResponse(
-                stockRepository.save(stock)
-        );
+        Stock saved = stockRepository.save(stock);
+        recordPurchase(saved, request.shares(), request.buyPrice(),
+                saved.getTotalCost(), PurchaseEntryType.BUY);
+        return toResponse(saved);
     }
 
 
@@ -198,6 +208,11 @@ public class StockService {
                                 request.targetPrice()
                         ) != 0;
 
+        boolean holdingChanged = !stock.getTicker().equals(ticker)
+                || !stock.getShares().equals(request.shares())
+                || stock.getBuyPrice().compareTo(request.buyPrice()) != 0
+                || stock.getCurrency() != request.currency();
+
         stock.setTicker(ticker);
 
         stock.setCompanyName(
@@ -215,6 +230,9 @@ public class StockService {
         stock.setCurrency(
                 request.currency()
         );
+        if (holdingChanged) {
+            stock.setTotalCost(purchaseCost(request.shares(), request.buyPrice()));
+        }
 
         stock.setTargetPrice(
                 request.targetPrice()
@@ -243,9 +261,12 @@ public class StockService {
                 LocalDateTime.now()
         );
 
-        return toResponse(
-                stockRepository.save(stock)
-        );
+        Stock saved = stockRepository.save(stock);
+        if (holdingChanged) {
+            recordPurchase(saved, saved.getShares(), saved.getBuyPrice(),
+                    saved.getTotalCost(), PurchaseEntryType.ADJUSTMENT);
+        }
+        return toResponse(saved);
     }
 
 
@@ -518,37 +539,26 @@ public class StockService {
                 stock.getAlertTriggered(),
                 stock.getLastAlertPrice(),
                 stock.getCreatedAt(),
-                stock.getUpdatedAt()
+                stock.getUpdatedAt(),
+                stock.getTotalCost()
         );
     }
-    private BigDecimal calculateWeightedAverage(
-            Integer existingShares,
-            BigDecimal existingBuyPrice,
-            Integer newShares,
-            BigDecimal newBuyPrice) {
-
-        BigDecimal existingCost =
-                existingBuyPrice.multiply(
-                        BigDecimal.valueOf(existingShares)
-                );
-
-        BigDecimal newCost =
-                newBuyPrice.multiply(
-                        BigDecimal.valueOf(newShares)
-                );
-
-        BigDecimal totalCost =
-                existingCost.add(newCost);
-
-        long totalShares =
-                (long) existingShares + newShares;
-
-        return totalCost.divide(
-                BigDecimal.valueOf(totalShares),
-                4,
-                RoundingMode.HALF_UP
-        );
+    private BigDecimal purchaseCost(int shares, BigDecimal unitPrice) {
+        return unitPrice.multiply(BigDecimal.valueOf(shares));
     }
+
+    private void recordPurchase(Stock stock, int shares, BigDecimal unitPrice,
+                                BigDecimal cost, PurchaseEntryType type) {
+        purchaseRepository.save(new StockPurchase(stock, shares, unitPrice, cost, type));
+    }
+
+    @Transactional(readOnly = true)
+    public List<PurchaseResponse> getPurchaseHistory(String userEmail) {
+        User user = getUser(userEmail);
+        return purchaseRepository.findAllByUserIdOrderByRecordedAtDescIdDesc(user.getId())
+                .stream().map(PurchaseResponse::from).toList();
+    }
+
     private StockResponse mergeStock(
             Stock existingStock,
             CreateStockRequest request) {
@@ -572,22 +582,22 @@ public class StockService {
             );
         }
 
-        BigDecimal averagePrice =
-                calculateWeightedAverage(
-                        existingStock.getShares(),
-                        existingStock.getBuyPrice(),
-                        request.shares(),
-                        request.buyPrice()
-                );
+        BigDecimal newCost = purchaseCost(request.shares(), request.buyPrice());
+        BigDecimal totalCost = existingStock.getTotalCost().add(newCost);
+        BigDecimal averagePrice = totalCost.divide(
+                BigDecimal.valueOf(totalShares), 4, RoundingMode.HALF_UP
+        );
 
         existingStock.setShares((int) totalShares);
 
         existingStock.setBuyPrice(averagePrice);
+        existingStock.setTotalCost(totalCost);
 
         existingStock.setUpdatedAt(LocalDateTime.now());
 
-        return toResponse(
-                stockRepository.save(existingStock)
-        );
+        Stock saved = stockRepository.save(existingStock);
+        recordPurchase(saved, request.shares(), request.buyPrice(),
+                newCost, PurchaseEntryType.BUY);
+        return toResponse(saved);
     }
 }

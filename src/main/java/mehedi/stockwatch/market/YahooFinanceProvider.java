@@ -125,7 +125,8 @@ public class YahooFinanceProvider
                     currentPrice,
                     lastUpdated,
                     marketStatus,
-                    exchangeTimezone
+                    exchangeTimezone,
+                    readText(meta, "currency")
             );
 
         } catch (HttpClientErrorException exception) {

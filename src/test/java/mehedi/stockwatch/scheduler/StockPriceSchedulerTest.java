@@ -77,7 +77,8 @@ class StockPriceSchedulerTest {
                 false,
                 null,
                 null,
-                null
+                null,
+                new BigDecimal("500.00")
         );
     }
     @Test

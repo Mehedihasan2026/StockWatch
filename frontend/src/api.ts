@@ -7,7 +7,10 @@ import type {
     Stock,
     MarketMover,
     StockInput,
-    StockSearchResult
+    StockSearchResult,
+    WatchlistInput,
+    WatchlistItem,
+    PurchaseEntry
 } from "./types";
 
 const API_BASE_URL =
@@ -574,4 +577,33 @@ export async function removePushSubscription(
             "Failed to remove push subscription"
         );
     }
+}
+
+async function readJson<T>(response: Response, fallback: string): Promise<T> {
+    if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.message && error.message !== "No message available" ? error.message : fallback);
+    }
+    return response.json();
+}
+
+export async function getWatchlist(): Promise<WatchlistItem[]> {
+    return readJson(await apiFetch("/api/watchlist"), "Could not load watchlist.");
+}
+
+export async function saveWatchlistItem(input: WatchlistInput, id?: number): Promise<WatchlistItem> {
+    return readJson(await apiFetch(id === undefined ? "/api/watchlist" : `/api/watchlist/${id}`, {
+        method: id === undefined ? "POST" : "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input)
+    }), "Could not save watchlist target. Check the ticker, price and duplicate targets.");
+}
+
+export async function deleteWatchlistItem(id: number): Promise<void> {
+    const response = await apiFetch(`/api/watchlist/${id}`, { method: "DELETE" });
+    if (!response.ok) throw new Error("Could not remove watchlist target.");
+}
+
+export async function getPurchaseHistory(): Promise<PurchaseEntry[]> {
+    return readJson(await apiFetch("/api/purchases"), "Could not load purchase history.");
 }

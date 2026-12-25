@@ -26,14 +26,17 @@ The goal is to build a small application with the same engineering concerns that
 ## What It Does
 
 - Register and sign in with session-based authentication
-- Maintain a personal stock watchlist
-- Add, edit, view, and delete monitored stocks
+- Maintain a personal portfolio with weighted-average purchase prices and exact acquisition costs
+- Record each new purchase, preserve historical entries, and label opening balances and manual corrections
+- Create a separate watchlist with multiple buy targets for a ticker, even if no shares are owned
+- Add, edit, view, and delete portfolio holdings and watchlist targets
 - Store buy price, share count, target price, currency, notes, and alert state
 - Retrieve current market prices
 - Search for stocks through the market-data layer
 - View market top gainers
-- Check enabled watchlist entries automatically every 60 seconds
-- Trigger an alert when the configured target price is reached
+- Check portfolio prices and watchlist quotes automatically, approximately every minute
+- Trigger portfolio alerts at or above the sell target and watchlist alerts at or below the buy target
+- Rearm buy alerts when the price returns above the target; skip quotes whose currency does not match
 - Persist browser push subscriptions and send Web Push notifications
 - Persist login sessions in MySQL so application restarts do not automatically invalidate sessions
 
@@ -72,7 +75,7 @@ This keeps alert logic independent from whether the user currently has the front
 
 ### User-scoped REST API
 
-Watchlist operations use the authenticated user's identity. CRUD requests are therefore associated with the logged-in account rather than exposing a shared global stock list.
+Portfolio, purchase-history and watchlist operations use the authenticated user's identity. The scheduler evaluates targets across users, but notifications are routed only to the owner's subscriptions.
 
 ### Session-based security
 
@@ -167,16 +170,35 @@ The pipeline turns deployment into a repeatable engineering process instead of a
 | `POST` | `/api/auth/login` | Authenticate and create session |
 | `GET` | `/api/auth/me` | Return authenticated user |
 
-### Watchlist
+### Portfolio
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `POST` | `/api/stocks` | Add a stock |
+| `POST` | `/api/stocks` | Record a purchase and merge matching holdings |
 | `GET` | `/api/stocks` | List authenticated user's stocks |
 | `GET` | `/api/stocks/{id}` | Get one stock |
 | `PUT` | `/api/stocks/{id}` | Update a stock |
 | `DELETE` | `/api/stocks/{id}` | Delete a stock |
 | `GET` | `/api/stocks/{id}/price` | Retrieve current market price |
+
+### Purchase history and buy-target watchlist
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/purchases` | List the authenticated user's purchase history |
+| `GET` | `/api/watchlist` | List buy targets and last observed quotes |
+| `GET` | `/api/watchlist/{id}` | Retrieve an owned buy target |
+| `POST` | `/api/watchlist` | Add a buy target |
+| `PUT` | `/api/watchlist/{id}` | Edit or enable/disable an owned target |
+| `DELETE` | `/api/watchlist/{id}` | Remove an owned target |
+
+Watchlist alerts are evaluated against the provider's quoted currency (USD, EUR or DKK) and trigger once per crossing. Multiple distinct target prices may be set for a ticker. Quotes are polled and can be delayed; the dashboard shows the provider timestamp. Push delivery requires an active browser subscription and is best-effort, not a guaranteed trading signal.
+
+### Purchase history and migration
+
+Flyway V9 backfills acquisition cost and adds a history entry for each existing owned holding as an `OPENING_BALANCE`, not a guessed original trade. Subsequent purchases are recorded atomically with the holding update. Manual share, cost, ticker or currency changes create an `ADJUSTMENT` snapshot rather than an extra purchase. Removing a holding preserves its recorded history; removing an account cascades its history. V10 creates the separate watchlist.
+
+Back up the production MySQL database and test V9/V10 on a disposable copy before releasing to production. Rolling back the JAR does not revert Flyway migrations, and the previous application version does not record purchases or maintain exact acquisition cost. If the previous version is restored, reconcile holdings and history before re-enabling the new version.
 
 ### Market Data
 

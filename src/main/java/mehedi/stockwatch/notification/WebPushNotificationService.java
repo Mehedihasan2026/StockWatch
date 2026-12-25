@@ -68,55 +68,36 @@ public class WebPushNotificationService
             return;
         }
 
-        List<PushSubscription> subscriptions =
-                repository.findAllByUser_Id(
-                        ownerUserId.get()
-                );
+        sendToOwner(ownerUserId.get(), new NotificationPayload(
+                "StockWatch: " + stock.ticker() + " alert",
+                stock.ticker() + " is now " + currentPrice + " " + stock.currency()
+                        + " (target " + stock.targetPrice() + ")",
+                stock.ticker(), currentPrice, stock.targetPrice()
+        ));
+    }
 
+    @Override
+    public void sendWatchlistAlert(WatchlistAlert alert) {
+        sendToOwner(alert.userId(), new NotificationPayload(
+                "StockWatch: " + alert.ticker() + " buy target reached",
+                alert.ticker() + " is now " + alert.currentPrice() + " " + alert.currency()
+                        + " (at or below buy target " + alert.targetPrice() + ")",
+                alert.ticker(), alert.currentPrice(), alert.targetPrice()
+        ));
+    }
+
+    private void sendToOwner(Long ownerUserId, NotificationPayload notification) {
+        List<PushSubscription> subscriptions = repository.findAllByUser_Id(ownerUserId);
         if (subscriptions.isEmpty()) {
-
-            log.debug(
-                    "No push subscriptions for user {}",
-                    ownerUserId.get()
-            );
-
+            log.debug("No push subscriptions for user {}", ownerUserId);
             return;
         }
 
         String payload;
-
         try {
-
-            payload =
-                    objectMapper.writeValueAsString(
-                            new NotificationPayload(
-                                    "StockWatch: "
-                                            + stock.ticker()
-                                            + " alert",
-
-                                    stock.ticker()
-                                            + " is now "
-                                            + currentPrice
-                                            + " "
-                                            + stock.currency()
-                                            + " (target "
-                                            + stock.targetPrice()
-                                            + ")",
-
-                                    stock.ticker(),
-                                    currentPrice,
-                                    stock.targetPrice()
-                            )
-                    );
-
+            payload = objectMapper.writeValueAsString(notification);
         } catch (Exception exception) {
-
-            log.error(
-                    "Could not create push payload for {}",
-                    stock.ticker(),
-                    exception
-            );
-
+            log.error("Could not create push payload for {}", notification.ticker(), exception);
             return;
         }
 

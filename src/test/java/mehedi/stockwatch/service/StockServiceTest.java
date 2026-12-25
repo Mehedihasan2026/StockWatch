@@ -1,6 +1,11 @@
 package mehedi.stockwatch.service;
 
 import mehedi.stockwatch.dto.CreateStockRequest;
+import mehedi.stockwatch.dto.UpdateStockRequest;
+import mehedi.stockwatch.entity.PurchaseEntryType;
+import mehedi.stockwatch.entity.StockPurchase;
+import mehedi.stockwatch.repository.StockPurchaseRepository;
+import org.mockito.ArgumentCaptor;
 import mehedi.stockwatch.dto.StockResponse;
 import mehedi.stockwatch.entity.Currency;
 import mehedi.stockwatch.entity.Stock;
@@ -25,6 +30,7 @@ class StockServiceTest {
     private StockService stockService;
     private StockRepository stockRepository;
     private UserRepository userRepository;
+    private StockPurchaseRepository purchaseRepository;
 
     @BeforeEach
     void setUp() {
@@ -38,11 +44,14 @@ class StockServiceTest {
         userRepository =
                 mock(UserRepository.class);
 
+        purchaseRepository = mock(StockPurchaseRepository.class);
+
         stockService =
                 new StockService(
                         stockRepository,
                         marketDataService,
-                        userRepository
+                        userRepository,
+                        purchaseRepository
                 );
     }
 
@@ -220,6 +229,13 @@ class StockServiceTest {
         assertEquals(new BigDecimal("100"), response.buyPrice());
         assertEquals(new BigDecimal("200"), response.targetPrice());
         verify(stockRepository).save(argThat(stock -> stock.getUser() == user));
+        ArgumentCaptor<StockPurchase> history = ArgumentCaptor.forClass(StockPurchase.class);
+        verify(purchaseRepository).save(history.capture());
+        assertEquals(PurchaseEntryType.BUY, history.getValue().getEntryType());
+        assertEquals(1L, history.getValue().getUserId());
+        assertEquals(3, history.getValue().getShares());
+        assertEquals(new BigDecimal("300"), history.getValue().getTotalCost());
+        assertEquals(new BigDecimal("300"), response.totalCost());
     }
 
     @Test
@@ -246,6 +262,13 @@ class StockServiceTest {
         assertEquals(new BigDecimal("151"), response.lastAlertPrice());
 
         verify(stockRepository).save(existingStock);
+        ArgumentCaptor<StockPurchase> history = ArgumentCaptor.forClass(StockPurchase.class);
+        verify(purchaseRepository).save(history.capture());
+        assertEquals(PurchaseEntryType.BUY, history.getValue().getEntryType());
+        assertEquals(3, history.getValue().getShares());
+        assertEquals(new BigDecimal("50"), history.getValue().getUnitPrice());
+        assertEquals(new BigDecimal("150"), history.getValue().getTotalCost());
+        assertEquals(new BigDecimal("450"), response.totalCost());
     }
 
     @Test
@@ -284,6 +307,7 @@ class StockServiceTest {
         assertEquals(3, existingStock.getShares());
         assertEquals(new BigDecimal("100"), existingStock.getBuyPrice());
         verify(stockRepository, never()).save(any(Stock.class));
+        verifyNoInteractions(purchaseRepository);
     }
 
     @Test
@@ -304,6 +328,75 @@ class StockServiceTest {
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
         assertEquals(Integer.MAX_VALUE, existingStock.getShares());
         verify(stockRepository, never()).save(any(Stock.class));
+        verifyNoInteractions(purchaseRepository);
+    }
+
+    @Test
+    void shouldUseExactCostRatherThanRoundedAverageForNextPurchase() {
+        User user = mockPurchaseOwner();
+        Stock stock = mockExistingHolding(user);
+        stock.setShares(1000);
+        stock.setBuyPrice(new BigDecimal("1.0000"));
+        stock.setTotalCost(new BigDecimal("1000.0400"));
+        when(stockRepository.save(stock)).thenReturn(stock);
+
+        StockResponse result = stockService.createStock(
+                purchase(1, "1.0400", Currency.USD), user.getEmail());
+
+        assertEquals(1001, result.shares());
+        assertEquals(new BigDecimal("1001.0800"), result.totalCost());
+        assertEquals(new BigDecimal("1.0001"), result.buyPrice());
+    }
+
+    @Test
+    void shouldPreserveExactCostAndHistoryWhenOnlyChangingTarget() {
+        User user = mockPurchaseOwner();
+        Stock stock = mockExistingHolding(user);
+        stock.setShares(1000);
+        stock.setBuyPrice(new BigDecimal("1.0000"));
+        stock.setTotalCost(new BigDecimal("1000.0400"));
+        when(stockRepository.findForUpdateByIdAndUser_Id(1L, user.getId()))
+                .thenReturn(Optional.of(stock));
+        when(stockRepository.save(stock)).thenReturn(stock);
+
+        StockResponse result = stockService.updateStock(1L, new UpdateStockRequest(
+                "NVDA", "NVIDIA", 1000, new BigDecimal("1.0000"), Currency.USD,
+                new BigDecimal("200"), null, false), user.getEmail());
+
+        assertEquals(new BigDecimal("1000.0400"), result.totalCost());
+        verifyNoInteractions(purchaseRepository);
+    }
+
+    @Test
+    void shouldRecordManualHoldingCorrectionInsteadOfPurchase() {
+        User user = mockPurchaseOwner();
+        Stock stock = mockExistingHolding(user);
+        when(stockRepository.findForUpdateByIdAndUser_Id(1L, user.getId()))
+                .thenReturn(Optional.of(stock));
+        when(stockRepository.save(stock)).thenReturn(stock);
+
+        StockResponse result = stockService.updateStock(1L, new UpdateStockRequest(
+                "NVDA", "NVIDIA", 2, new BigDecimal("80"), Currency.USD,
+                new BigDecimal("150"), null, false), user.getEmail());
+
+        ArgumentCaptor<StockPurchase> history = ArgumentCaptor.forClass(StockPurchase.class);
+        verify(purchaseRepository).save(history.capture());
+        assertEquals(PurchaseEntryType.ADJUSTMENT, history.getValue().getEntryType());
+        assertEquals(new BigDecimal("160"), result.totalCost());
+    }
+
+    @Test
+    void shouldReadHistoryOnlyForAuthenticatedOwner() {
+        User user = new User();
+        user.setId(42L);
+        user.setEmail("owner@example.com");
+        when(userRepository.findByEmailIgnoreCase(user.getEmail())).thenReturn(Optional.of(user));
+        when(purchaseRepository.findAllByUserIdOrderByRecordedAtDescIdDesc(42L))
+                .thenReturn(java.util.List.of());
+
+        assertTrue(stockService.getPurchaseHistory(user.getEmail()).isEmpty());
+        verify(purchaseRepository).findAllByUserIdOrderByRecordedAtDescIdDesc(42L);
+        verifyNoMoreInteractions(purchaseRepository);
     }
 
     private User mockPurchaseOwner() {
@@ -374,7 +467,8 @@ class StockServiceTest {
                 false,
                 lastAlertPrice,
                 null,
-                null
+                null,
+                new BigDecimal("5078.00")
         );
     }
 

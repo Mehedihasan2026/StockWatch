@@ -18,6 +18,7 @@ public record StockResponse(
         Boolean alertTriggered,
         BigDecimal lastAlertPrice,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        BigDecimal totalCost
 ) {
 }

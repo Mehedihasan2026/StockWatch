@@ -21,6 +21,7 @@ export interface Stock {
     companyName: string;
     shares: number;
     buyPrice: number;
+    totalCost?: number | null;
     currency: string;
     targetPrice: number;
     notes: string | null;
@@ -80,4 +81,40 @@ export interface StockSearchResult {
     companyName: string;
     exchange: string;
     quoteType: string;
+}
+
+export type WatchlistCurrency = "USD" | "EUR" | "DKK";
+
+export interface WatchlistInput {
+    ticker: string;
+    companyName: string;
+    targetPrice: number;
+    currency: WatchlistCurrency;
+    notes: string;
+    alertEnabled: boolean;
+}
+
+export interface WatchlistItem extends Omit<WatchlistInput, "notes"> {
+    id: number;
+    notes: string | null;
+    alertTriggered: boolean;
+    currentPrice: number | null;
+    quoteCurrency: string | null;
+    quoteUpdatedAt: string | null;
+    lastTriggeredAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface PurchaseEntry {
+    id: number;
+    stockId: number | null;
+    ticker: string;
+    companyName: string;
+    shares: number;
+    unitPrice: number;
+    totalCost: number;
+    currency: string;
+    entryType: "BUY" | "OPENING_BALANCE" | "ADJUSTMENT";
+    recordedAt: string;
 }

@@ -26,6 +26,8 @@ import type {
 } from "../types";
 
 import "../App.css";
+import WatchlistPanel from "./WatchlistPanel";
+import PurchaseHistoryPanel from "./PurchaseHistoryPanel";
 
 
 interface DashboardPageProps {
@@ -60,6 +62,8 @@ export default function DashboardPage({
                                           displayName,
                                           onLogout
                                       }: DashboardPageProps) {
+
+    const [activeTab, setActiveTab] = useState<"portfolio" | "watchlist" | "history">("portfolio");
 
     const [stocks, setStocks] =
         useState<DashboardStock[]>([]);
@@ -213,6 +217,10 @@ export default function DashboardPage({
     }, [form.ticker]);
 
 
+    const existingPurchase = !editingStock
+        ? stocks.find(stock => stock.ticker === form.ticker.trim().toUpperCase())
+        : undefined;
+
     const portfolioSummary =
         useMemo(() => {
 
@@ -222,18 +230,11 @@ export default function DashboardPage({
             for (const stock of stocks) {
 
                 invested +=
-                    Number(stock.buyPrice)
-                    *
-                    stock.shares;
+                    Number(stock.totalCost ?? (Number(stock.buyPrice) * stock.shares));
 
-                currentValue +=
-                    (
-                        stock.currentPrice
-                        ??
-                        Number(stock.buyPrice)
-                    )
-                    *
-                    stock.shares;
+                currentValue += stock.currentPrice !== null
+                    ? stock.currentPrice * stock.shares
+                    : Number(stock.totalCost ?? (Number(stock.buyPrice) * stock.shares));
             }
 
             const profitLoss =
@@ -444,7 +445,7 @@ export default function DashboardPage({
                 Number(form.buyPrice);
 
             const targetPrice =
-                Number(form.targetPrice);
+                Number(existingPurchase?.targetPrice ?? form.targetPrice);
 
             if (
                 !Number.isInteger(shares)
@@ -486,8 +487,7 @@ export default function DashboardPage({
                         .toUpperCase(),
 
                 companyName:
-                    form.companyName
-                        .trim(),
+                    (existingPurchase?.companyName ?? form.companyName).trim(),
 
                 shares,
                 buyPrice,
@@ -514,10 +514,10 @@ export default function DashboardPage({
 
             } else {
 
-                await createStock(input);
+                const saved = await createStock(input);
 
                 setMessage(
-                    `${input.ticker} added.`
+                    `${saved.ticker}: ${saved.shares} shares at an average ${Number(saved.buyPrice).toFixed(4)} ${saved.currency}.`
                 );
             }
 
@@ -1008,7 +1008,7 @@ export default function DashboardPage({
                     </button>
 
 
-                    <button
+                    {activeTab === "portfolio" && <button
                         type="button"
                         className="refresh-button"
                         disabled={
@@ -1023,7 +1023,7 @@ export default function DashboardPage({
                         {refreshing
                             ? "Refreshing..."
                             : "Refresh"}
-                    </button>
+                    </button>}
 
 
                     <button
@@ -1043,6 +1043,11 @@ export default function DashboardPage({
 
             </header>
 
+            <nav className="dashboard-tabs" aria-label="Dashboard sections">
+                <button type="button" aria-pressed={activeTab === "portfolio"} onClick={() => setActiveTab("portfolio")}>Portfolio</button>
+                <button type="button" aria-pressed={activeTab === "watchlist"} onClick={() => setActiveTab("watchlist")}>Watchlist</button>
+                <button type="button" aria-pressed={activeTab === "history"} onClick={() => setActiveTab("history")}>Purchase history</button>
+            </nav>
 
             {error && (
                 <div className="error">
@@ -1058,6 +1063,10 @@ export default function DashboardPage({
             )}
 
 
+            {activeTab === "watchlist" && <WatchlistPanel notificationEnabled={notificationEnabled} />}
+            {activeTab === "history" && <PurchaseHistoryPanel />}
+
+            {activeTab === "portfolio" && <>
             <section className="portfolio-summary">
 
                 <SummaryCard
@@ -1117,12 +1126,13 @@ export default function DashboardPage({
                         <h2>
                             {editingStock
                                 ? "Edit Stock"
-                                : "Add Stock"}
+                                : existingPurchase ? "Add shares" : "Add Stock"}
                         </h2>
 
                         <p>
-                            Prices are currently
-                            tracked in USD.
+                            {existingPurchase
+                                ? "Enter the additional shares and purchase price. The existing target and alert settings are kept."
+                                : "Prices are currently tracked in USD."}
                         </p>
 
                     </div>
@@ -1247,8 +1257,9 @@ export default function DashboardPage({
                             placeholder=
                                 "Micron Technology, Inc."
                             value={
-                                form.companyName
+                                existingPurchase?.companyName ?? form.companyName
                             }
+                            readOnly={Boolean(existingPurchase)}
                             onChange={
                                 event =>
                                     setForm(
@@ -1264,7 +1275,7 @@ export default function DashboardPage({
 
 
                     <label>
-                        Shares
+                        {existingPurchase ? "Additional shares" : "Shares"}
 
                         <input
                             required
@@ -1289,7 +1300,7 @@ export default function DashboardPage({
 
 
                     <label>
-                        Buy Price (USD)
+                        {editingStock ? "Average buy price (USD)" : "Purchase price per share (USD)"}
 
                         <input
                             required
@@ -1322,8 +1333,9 @@ export default function DashboardPage({
                             step="0.0001"
                             type="number"
                             value={
-                                form.targetPrice
+                                existingPurchase ? String(existingPurchase.targetPrice) : form.targetPrice
                             }
+                            readOnly={Boolean(existingPurchase)}
                             onChange={
                                 event =>
                                     setForm(
@@ -1346,8 +1358,9 @@ export default function DashboardPage({
                             placeholder=
                                 "Short-term target..."
                             value={
-                                form.notes
+                                existingPurchase ? existingPurchase.notes ?? "" : form.notes
                             }
+                            readOnly={Boolean(existingPurchase)}
                             onChange={
                                 event =>
                                     setForm(
@@ -1367,8 +1380,9 @@ export default function DashboardPage({
                         <input
                             type="checkbox"
                             checked={
-                                form.alertEnabled
+                                existingPurchase?.alertEnabled ?? form.alertEnabled
                             }
+                            disabled={Boolean(existingPurchase)}
                             onChange={
                                 event =>
                                     setForm(
@@ -1395,7 +1409,7 @@ export default function DashboardPage({
                             ? "Saving..."
                             : editingStock
                                 ? "Save Changes"
-                                : "Add Stock"}
+                                : existingPurchase ? "Add shares" : "Add Stock"}
                     </button>
 
                 </form>
@@ -1443,6 +1457,7 @@ export default function DashboardPage({
                 </section>
             )}
 
+            </>}
         </main>
     );
 }
@@ -1501,9 +1516,7 @@ function StockCard({
         stock.currentPrice;
 
     const invested =
-        Number(stock.buyPrice)
-        *
-        stock.shares;
+        Number(stock.totalCost ?? (Number(stock.buyPrice) * stock.shares));
 
     const currentValue =
         currentPrice !== null
@@ -1621,7 +1634,7 @@ function StockCard({
             <div className="stats">
 
                 <div>
-                    <span>Buy price</span>
+                    <span>Average buy price</span>
                     <strong>
                         {
                             Number(
