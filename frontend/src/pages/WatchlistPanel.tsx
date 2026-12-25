@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { deleteWatchlistItem, getWatchlist, saveWatchlistItem, searchStocks } from "../api";
+import { findExactStockMatch, type StockSearchField } from "../stockSearch";
 import type { StockSearchResult, WatchlistCurrency, WatchlistInput, WatchlistItem } from "../types";
 
 type FormState = Omit<WatchlistInput, "targetPrice"> & { targetPrice: string };
@@ -38,6 +39,11 @@ export default function WatchlistPanel({ notificationEnabled }: { notificationEn
     const [error, setError] = useState<string | null>(null);
     const [message, setMessage] = useState<string | null>(null);
     const [suggestions, setSuggestions] = useState<StockSearchResult[]>([]);
+    const [lookup, setLookup] = useState<{ field: StockSearchField; query: string; currency: WatchlistCurrency; id: number } | null>(null);
+    const [searchStatus, setSearchStatus] = useState<"idle" | "loading" | "empty" | "error">("idle");
+    const [focusedField, setFocusedField] = useState<StockSearchField | null>(null);
+    const lookupId = useRef(0);
+    const confirmedStock = useRef(false);
     const requestId = useRef(0);
 
     const load = useCallback(async () => {
@@ -64,29 +70,107 @@ export default function WatchlistPanel({ notificationEnabled }: { notificationEn
         };
     }, [load]);
 
+    const clearLookup = useCallback(() => {
+        lookupId.current++;
+        setLookup(null);
+        setSuggestions([]);
+        setSearchStatus("idle");
+    }, []);
+
+    const selectStock = useCallback((stock: StockSearchResult) => {
+        clearLookup();
+        confirmedStock.current = true;
+        setForm(current => ({ ...current, ticker: stock.ticker, companyName: stock.companyName }));
+    }, [clearLookup]);
+
+    function changeStockField(field: StockSearchField, value: string) {
+        const next = field === "ticker" ? value.toUpperCase() : value;
+        const otherField = field === "ticker" ? "companyName" : "ticker";
+        const clearOther = confirmedStock.current;
+        confirmedStock.current = false;
+        setForm(current => ({ ...current, [field]: next, ...(clearOther ? { [otherField]: "" } : {}) }));
+
+        clearLookup();
+        setFocusedField(field);
+        if (next.trim()) {
+            setSearchStatus("loading");
+            setLookup({ field, query: next.trim(), currency: form.currency, id: lookupId.current });
+        }
+    }
+
     useEffect(() => {
-        const query = form.ticker.trim();
-        if (!query) return;
+        if (!lookup) return;
         let cancelled = false;
+        const isCurrent = () => !cancelled && lookupId.current === lookup.id;
         const timer = window.setTimeout(async () => {
             try {
-                const results = await searchStocks(query, 6);
-                if (!cancelled) setSuggestions(results);
+                const results = await searchStocks(lookup.query, 10);
+                if (!isCurrent()) return;
+
+                const match = findExactStockMatch(results, lookup.field, lookup.query, lookup.currency);
+                if (match) {
+                    selectStock(match);
+                } else {
+                    setSuggestions(results);
+                    setSearchStatus(results.length ? "idle" : "empty");
+                }
             } catch {
-                if (!cancelled) setSuggestions([]);
+                if (isCurrent()) setSearchStatus("error");
             }
         }, 350);
+
         return () => { cancelled = true; window.clearTimeout(timer); };
-    }, [form.ticker]);
+    }, [lookup, selectStock]);
 
     function resetForm() {
+        clearLookup();
+        confirmedStock.current = false;
+        setFocusedField(null);
         setEditingId(undefined);
         setForm(EMPTY_FORM);
-        setSuggestions([]);
+    }
+
+    function renderSearchField(field: StockSearchField, label: string, placeholder: string, maxLength: number) {
+        const showResults = focusedField === field && lookup?.field === field;
+        return (
+            <div className="ticker-search-field"
+                onFocus={() => setFocusedField(field)}
+                onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setFocusedField(null);
+                }}
+                onKeyDown={event => {
+                    if (event.key === "Escape") setFocusedField(null);
+                }}>
+                <label>
+                    {label}
+                    <input required maxLength={maxLength} autoComplete="off"
+                        placeholder={placeholder} value={form[field]}
+                        aria-describedby={showResults && searchStatus !== "idle" ? `watchlist-${field}-status` : undefined}
+                        onChange={event => changeStockField(field, event.target.value)} />
+                </label>
+                {showResults && searchStatus !== "idle" &&
+                    <small id={`watchlist-${field}-status`} className="watchlist-hint" role="status">
+                        {searchStatus === "loading" ? "Searching..." :
+                            searchStatus === "empty" ? "No matches. You can enter the stock manually." :
+                                "Search unavailable. You can enter the stock manually."}
+                    </small>}
+                {showResults && suggestions.length > 0 &&
+                    <div className="ticker-search-results" aria-label="Matching stocks">
+                        {suggestions.map(stock =>
+                            <button key={stock.ticker + stock.exchange} type="button" className="ticker-search-result"
+                                onClick={() => selectStock(stock)}>
+                                <div><strong>{stock.ticker}</strong><span>{stock.companyName}</span></div>
+                                <small>{stock.exchange}</small>
+                            </button>
+                        )}
+                    </div>}
+            </div>
+        );
     }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        clearLookup();
         setSaving(true);
         setError(null);
         setMessage(null);
@@ -158,26 +242,8 @@ export default function WatchlistPanel({ notificationEnabled }: { notificationEn
                     {editingId !== undefined && <button className="text-button" type="button" onClick={resetForm}>Cancel edit</button>}
                 </div>
                 <form className="stock-form watchlist-form" onSubmit={submit}>
-                    <label>
-                        Ticker
-                        <input required maxLength={20} autoComplete="off" list="watchlist-ticker-suggestions"
-                            placeholder="e.g. NVDA" value={form.ticker}
-                            onChange={event => {
-                                const ticker = event.target.value.toUpperCase();
-                                const selected = suggestions.find(item => item.ticker === ticker);
-                                setForm(current => ({ ...current, ticker,
-                                    companyName: selected?.companyName ?? (ticker !== current.ticker ? "" : current.companyName) }));
-                                if (!ticker) setSuggestions([]);
-                            }} />
-                        <datalist id="watchlist-ticker-suggestions">
-                            {suggestions.map(item => <option key={item.ticker + item.exchange} value={item.ticker}>{item.companyName} · {item.exchange}</option>)}
-                        </datalist>
-                    </label>
-                    <label>
-                        Company name
-                        <input required maxLength={255} placeholder="NVIDIA" value={form.companyName}
-                            onChange={event => setForm(current => ({ ...current, companyName: event.target.value }))} />
-                    </label>
+                    {renderSearchField("ticker", "Ticker", "e.g. NVDA", 20)}
+                    {renderSearchField("companyName", "Company name", "e.g. NVIDIA", 255)}
                     <label>
                         Buy target
                         <input type="number" required min="0.0001" max="99999999.9999" step="0.0001"
@@ -186,7 +252,15 @@ export default function WatchlistPanel({ notificationEnabled }: { notificationEn
                     <label>
                         Quote currency
                         <select value={form.currency}
-                            onChange={event => setForm(current => ({ ...current, currency: event.target.value as WatchlistCurrency }))}>
+                            onChange={event => {
+                                const currency = event.target.value as WatchlistCurrency;
+                                setForm(current => ({ ...current, currency }));
+                                if (lookup) {
+                                    clearLookup();
+                                    setSearchStatus("loading");
+                                    setLookup({ ...lookup, currency, id: lookupId.current });
+                                }
+                            }}>
                             <option value="USD">USD</option><option value="EUR">EUR</option><option value="DKK">DKK</option>
                         </select>
                     </label>
@@ -243,6 +317,9 @@ export default function WatchlistPanel({ notificationEnabled }: { notificationEn
                                 {item.notes && <p className="notes">{item.notes}</p>}
                                 <div className="card-actions">
                                     <button className="edit-button" type="button" disabled={saving} onClick={() => {
+                                        clearLookup();
+                                        confirmedStock.current = true;
+                                        setFocusedField(null);
                                         setEditingId(item.id);
                                         setForm({ ...inputFromItem(item), targetPrice: String(item.targetPrice) });
                                         window.scrollTo({ top: 0, behavior: "smooth" });
